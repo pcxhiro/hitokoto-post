@@ -5,6 +5,7 @@
 出力: 質問・回答・コメント文の材料・本の検索キーワード・新しい改善ルール
 Gemini が失敗した場合は内蔵の予備台本（オリジナル3本）から未使用のものを出す。
 """
+import datetime
 import json
 import os
 import time
@@ -26,6 +27,30 @@ FALLBACK_SCRIPTS = [
         "question": "買ったまま読んでいない本が5冊あります。",
         "answer": "積読は読書の前段階ではなく、すでに立派な趣味のひとつです。本棚の5冊は、未来のあなたへの贈り物として静かに待機中です。焦らず、今日は1ページからどうぞ。",
         "comment_lead": "積読仲間のみなさん、今日も本棚が充実していますね。",
+        "new_rule": "",
+    },
+    {
+        "question": "エレベーターで上司と二人きりになると、気まずくて耐えられません。",
+        "answer": "大丈夫です。あの沈黙は、エレベーターが二人分の緊張も一緒に運んでくれている時間です。行き先表示の数字を数えていれば、もう降りる合図はすぐそこです。",
+        "comment_lead": "エレベーターの数秒、長く感じますよね。今日もおつかれさまです。",
+        "new_rule": "",
+    },
+    {
+        "question": "休みの日なのに、目覚ましより先に目が覚めてしまいます。",
+        "answer": "それは、平日の自分が置いていった習慣の目覚ましです。今日は二度寝という名の休暇届を出して、あと10分だけ、自分に甘い朝をどうぞ。",
+        "comment_lead": "休みの日の早起き、少しだけ悔しいですよね。",
+        "new_rule": "",
+    },
+    {
+        "question": "会議のあと、自分の発言を思い出して一人で反省会が始まります。",
+        "answer": "その反省会、議事録に残っているのはあなただけです。他の人はもう、次の会議の心配をしています。10秒だけ目を閉じて、今日の会議は閉会にしましょう。",
+        "comment_lead": "一人反省会、つい開いてしまいますよね。",
+        "new_rule": "",
+    },
+    {
+        "question": "返信しなければと思いながら、チャットを開けないまま夕方になりました。",
+        "answer": "大丈夫です。返信は、速さより届くことが仕事です。まずは画面から目を離して大きく息を吐く。短い一文からで構いません、今日の自分にできる分だけ返しましょう。",
+        "comment_lead": "開けないまま夕方、という日もありますよね。",
         "new_rule": "",
     },
 ]
@@ -90,10 +115,14 @@ def _rules_text(rules):
 
 def _fallback(log_rows):
     used = {r.get("質問", "") for r in log_rows}
-    for s in FALLBACK_SCRIPTS:
+    # 開始位置を日付でずらす。ログが読めなかった日でも、毎回同じ
+    # 予備台本（先頭の1本）に寄って重複投稿になるのを防ぐため。
+    start = datetime.date.today().toordinal() % len(FALLBACK_SCRIPTS)
+    ordered = FALLBACK_SCRIPTS[start:] + FALLBACK_SCRIPTS[:start]
+    for s in ordered:
         if s["question"] not in used:
             return dict(s)
-    return dict(FALLBACK_SCRIPTS[0])
+    return dict(ordered[0])
 
 
 def generate(log_rows, rules):
