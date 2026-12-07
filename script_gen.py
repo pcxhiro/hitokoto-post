@@ -109,6 +109,9 @@ PROMPT_TEMPLATE = """あなたは縦型ショート動画シリーズ『15秒の
 - 連絡手段を「メール」に偏らせない。今どきの連絡はDMやチャットが中心なので、
   質問・回答に出す連絡手段は場面に合うもの（DM、チャット、メッセージ、電話、
   直接会って話す等）から選び、「メール」は本当に合う場面でのみ使う。
+- 場面の種類を前回と重ねない。特に「連絡・通知への不安」（チャット、メール、
+  通知、電話など）の場面が続くと目立つので、前回の質問がその種類だった場合は、
+  対面の場面や、仕事以外の日常の場面から選ぶこと。
 - 相手を落ち着かせる場面では「落ち着いて」と直接言わない（逆効果になるため）。
   代わりに、具体的な小さな身体の行動を1つ提案する。例: 画面から目を離す、
   10秒だけ目を閉じる、窓の外を見る、席を立って少し歩く、肩の力を抜いて大きく
@@ -143,15 +146,39 @@ def _rules_text(rules):
     return "\n".join(f"- {r}" for r in rules)
 
 
+# 「連絡・通知への不安」の場面が続くと目立つため、場面の大分類を
+# 判定して、前回と同じ種類が連続しないようにする（生成・予備共通）。
+_CONTACT_WORDS = ("チャット", "DM", "メール", "通知", "電話", "スマホ",
+                  "メンション", "メッセージ", "LINE", "着信")
+
+
+def _category(question):
+    if any(w in question for w in _CONTACT_WORDS):
+        return "contact"
+    return "other"
+
+
+def _last_category(log_rows):
+    rows = [r for r in log_rows if r.get("質問")]
+    if not rows:
+        return None
+    return _category(rows[-1]["質問"])
+
+
 def _fallback(log_rows):
     used = {r.get("質問", "") for r in log_rows}
     # 開始位置を日付でずらす。ログが読めなかった日でも、毎回同じ
     # 予備台本（先頭の1本）に寄って重複投稿になるのを防ぐため。
     start = datetime.date.today().toordinal() % len(FALLBACK_SCRIPTS)
     ordered = FALLBACK_SCRIPTS[start:] + FALLBACK_SCRIPTS[:start]
-    for s in ordered:
-        if s["question"] not in used:
-            return dict(s)
+    unused = [s for s in ordered if s["question"] not in used]
+    # 前回が「連絡・通知」場面なら、まずは別の種類の予備台本を優先する
+    if _last_category(log_rows) == "contact":
+        for s in unused:
+            if _category(s["question"]) != "contact":
+                return dict(s)
+    if unused:
+        return dict(unused[0])
     return dict(ordered[0])
 
 
@@ -166,32 +193,58 @@ def generate(log_rows, rules):
         from google import genai
         from google.genai import types
         client = genai.Client(api_key=api_key)
-        prompt = PROMPT_TEMPLATE.format(
-            history=_history_text(log_rows), rules=_rules_text(rules))
-        res = None
-        last_err = None
-        # 503（混雑）など一時的な失敗に備えて最大3回まで再試行する
-        for attempt in range(3):
-            try:
-                res = client.models.generate_content(
-                    model=model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json", temperature=1.0),
-                )
-                break
-            except Exception as e:
-                last_err = e
-                print(f"[script] Gemini attempt {attempt + 1} failed ({e})")
-                if attempt < 2:
-                    time.sleep(20 * (attempt + 1))
-        if res is None:
-            raise RuntimeError(f"Gemini failed after retries: {last_err}")
-        data = json.loads(res.text)
-        for key in ("question", "answer", "comment_lead"):
-            if not str(data.get(key, "")).strip():
-                raise ValueError(f"missing field: {key}")
-        data.setdefault("new_rule", "")
+        last_cat = _last_category(log_rows)
+        avoid_note = ""
+        data = None
+        for regen in range(3):
+            prompt = PROMPT_TEMPLATE.format(
+                history=_history_text(log_rows), rules=_rules_text(rules))
+            prompt += avoid_note
+            res = None
+            last_err = None
+            # 503（混雑）など一時的な失敗に備えて最大3回まで再試行する
+            for attempt in range(3):
+                try:
+                    res = client.models.generate_content(
+                        model=model,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            temperature=1.0),
+                    )
+                    break
+                except Exception as e:
+                    last_err = e
+                    print(f"[script] Gemini attempt {attempt + 1} failed ({e})")
+                    if attempt < 2:
+                        time.sleep(20 * (attempt + 1))
+            if res is None:
+                raise RuntimeError(f"Gemini failed after retries: {last_err}")
+            candidate = json.loads(res.text)
+            for key in ("question", "answer", "comment_lead"):
+                if not str(candidate.get(key, "")).strip():
+                    raise ValueError(f"missing field: {key}")
+            candidate.setdefault("new_rule", "")
+            # 前回も「連絡・通知」場面だと連続して目立つので作り直す。
+            # 3回とも重なったら、別の種類の予備台本に切り替える。
+            if (last_cat == "contact"
+                    and _category(candidate["question"]) == "contact"):
+                if regen < 2:
+                    print("[script] contact-scene streak; regenerating")
+                    avoid_note = (
+                        "\n\n# 追加の指示（必ず守ること）\n"
+                        "前回の質問も「連絡・通知への不安」の場面でした。"
+                        "同じ種類の場面が続くと目立つので、今回はチャット・"
+                        "メール・通知・電話などの連絡場面は使わず、対面の"
+                        "場面か、仕事以外の日常の場面で小さな悩みを作って"
+                        "ください。")
+                    continue
+                print("[script] contact-scene streak persists; using fallback")
+                return _fallback(log_rows)
+            data = candidate
+            break
+        if data is None:
+            return _fallback(log_rows)
         print(f"[script] generated by Gemini ({model})")
         return data
     except Exception as e:
