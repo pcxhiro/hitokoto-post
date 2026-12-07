@@ -39,4 +39,4 @@ jobs:
           SHEET_ID: ${{ secrets.SHEET_ID }}
           AMAZON_TAG: ${{ secrets.AMAZON_TAG }}
           VIDEO_PRIVACY: ${{ secrets.VIDEO_PRIVACY }}
-        run: python main.py
+        run: python -u main.py
