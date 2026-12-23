@@ -180,8 +180,11 @@ def _fallback(log_rows):
             if _category(s["question"]) != "contact":
                 return dict(s)
     if unused:
+        if len(unused) <= 3:
+            print(f"[script] WARNING: fallback scripts left: {len(unused)}")
         return dict(unused[0])
-    return dict(ordered[0])
+    raise RuntimeError(
+        "fallback scripts exhausted; skipping post to avoid a duplicate")
 
 
 def generate(log_rows, rules):
