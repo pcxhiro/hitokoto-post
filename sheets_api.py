@@ -15,6 +15,22 @@ LOG_HEADER = ["日付", "質問", "回答", "動画ID", "URL", "公開状態",
 RULE_HEADER = ["日付", "改善ルール"]
 
 
+
+def _avg_cell(avg_sec):
+    """平均視聴秒をシート書き込み用に整える。
+
+    Analytics 取得に失敗した日は、シートに書かれた文字列のまま
+    渡ってくることがある（2026-12-22/26 おまじない停止の原因）。
+    数値化できれば丸め、できなければ元の値をそのまま返す。
+    """
+    if avg_sec is None or avg_sec == "":
+        return ""
+    try:
+        return round(float(avg_sec), 1)
+    except (TypeError, ValueError):
+        return avg_sec
+
+
 class Sheets:
     def __init__(self, creds, spreadsheet_id):
         self.svc = build("sheets", "v4", credentials=creds)
@@ -70,7 +86,7 @@ class Sheets:
     def update_stats(self, row_no, views, likes, comments, avg_sec, when):
         self._update(f"{LOG_TAB}!G{row_no}:K{row_no}",
                      [[views, likes, comments,
-                       "" if avg_sec is None else round(avg_sec, 1), when]])
+                       _avg_cell(avg_sec), when]])
 
     # --- ルール -------------------------------------------------------
     def read_rules(self, limit=30):
