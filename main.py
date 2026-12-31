@@ -58,8 +58,13 @@ def refresh_stats(sheets, yt, today_jst):
         except ValueError:
             pass
         s = stats[vid]
-        sheets.update_stats(r["_row"], s["views"], s["likes"],
-                            s["comments"], avg if avg != "" else None, now)
+        try:
+            sheets.update_stats(r["_row"], s["views"], s["likes"],
+                                s["comments"], avg if avg != "" else None, now)
+        except Exception as e:
+            # 統計更新は投稿に必須ではない。上限超過等で失敗しても投稿を止めない
+            print(f"[stats] 更新失敗（続行）: {type(e).__name__}: {e}")
+            break
     return sheets.read_log()
 
 
@@ -74,7 +79,11 @@ def main():
     yt = YouTube(creds)
 
     # 1) 統計の取り直し → 2) 台本生成
-    log_rows = refresh_stats(sheets, yt, today)
+    try:
+        log_rows = refresh_stats(sheets, yt, today)
+    except Exception as e:
+        print(f"[stats] 統計更新失敗（続行）: {type(e).__name__}: {e}")
+        log_rows = sheets.read_log()
     rules = sheets.read_rules()
     script = script_gen.generate(log_rows, rules)
     q_text, a_text = script["question"], script["answer"]
